@@ -1,5 +1,6 @@
 import streamlit as st
 import pandas as pd
+from io import BytesIO
 
 # Set page config for a professional look
 st.set_page_config(page_title="Moonbug AI-Assisted Scheduling & Budgeting", layout="wide")
@@ -57,21 +58,17 @@ with edit_col1:
 
 with edit_col2:
     st.markdown("**Scenario B Staffing**")
-    # Pre-fill Scenario B with same structure for easy comparison
     edited_B = st.data_editor(df_template.copy(), key="grid_B", hide_index=True)
 
 # -----------------------------------------------------------------------------
 # CALCULATION ENGINE
 # -----------------------------------------------------------------------------
 def calculate_scenario_costs(df, episodes, months):
-    # Calculate base staffing cost per month
     df["Total Monthly Cost (£)"] = df["Monthly Salary (£)"] * (df["Default Allocation (%)"] / 100)
     base_total_cost = df["Total Monthly Cost (£)"].sum() * months
     
-    # Apply economy of scale logic
     discount_applied = 0.0
     if enable_scaling and episodes > base_episode_threshold:
-        # Simple tier logic: if episodes double the threshold, apply the discount
         multiplier = episodes / base_episode_threshold
         if multiplier >= 2:
             discount_applied = scale_discount
@@ -79,10 +76,10 @@ def calculate_scenario_costs(df, episodes, months):
     final_cost = base_total_cost * (1 - discount_applied)
     cost_per_ep = final_cost / episodes if episodes > 0 else 0
     
-    return final_cost, cost_per_ep, discount_applied
+    return final_cost, cost_per_ep, discount_applied, df
 
-cost_A, per_ep_A, discount_A = calculate_scenario_costs(edited_A, scenA_episodes, scenA_months)
-cost_B, per_ep_B, discount_B = calculate_scenario_costs(edited_B, scenB_episodes, scenB_months)
+cost_A, per_ep_A, discount_A, final_df_A = calculate_scenario_costs(edited_A, scenA_episodes, scenA_months)
+cost_B, per_ep_B, discount_B, final_df_B = calculate_scenario_costs(edited_B, scenB_episodes, scenB_months)
 
 # -----------------------------------------------------------------------------
 # SUMMARY REPORT & COMPARISON
@@ -90,47 +87,47 @@ cost_B, per_ep_B, discount_B = calculate_scenario_costs(edited_B, scenB_episodes
 st.markdown("---")
 st.subheader("📋 Automated Summary Report")
 
-# Metrics Display
 metric_1, metric_2, metric_3 = st.columns(3)
 
 with metric_1:
-    st.metric(
-        label="Scenario A Total Budget", 
-        value=f"£{cost_A:,.2f}", 
-        delta=f"£{per_ep_A:,.2f} / Episode"
-    )
+    st.metric(label="Scenario A Total Budget", value=f"£{cost_A:,.2f}", delta=f"£{per_ep_A:,.2f} / Episode")
 with metric_2:
-    # Calculate variance for the delta indicator
     budget_delta = cost_B - cost_A
-    st.metric(
-        label="Scenario B Total Budget", 
-        value=f"£{cost_B:,.2f}", 
-        delta=f"£{budget_delta:,.2f} vs Scenario A",
-        delta_color="inverse"
-    )
+    st.metric(label="Scenario B Total Budget", value=f"£{cost_B:,.2f}", delta=f"£{budget_delta:,.2f} vs Scenario A", delta_color="inverse")
 with metric_3:
     efficiency = ((per_ep_A - per_ep_B) / per_ep_A * 100) if per_ep_A > 0 else 0
-    st.metric(
-        label="Cost Efficiency per Episode", 
-        value=f"{efficiency:.1f}% Improvement",
-        delta=f"£{per_ep_B:,.2f} / Episode (B)"
-    )
+    st.metric(label="Cost Efficiency per Episode", value=f"{efficiency:.1f}% Improvement", delta=f"£{per_ep_B:,.2f} / Episode (B)")
 
-# Quick Insights Block (The "AI Assistant" Narrative)
-st.markdown("### 🤖 Assistant Insights")
-if scenB_episodes > scenA_episodes and per_ep_B < per_ep_A:
-    st.success(
-        f"**Economy of Scale Achieved:** Increasing content volume to **{scenB_episodes} episodes** "
-        f"reduced the per-episode cost by **{efficiency:.1f}%** (from £{per_ep_A:,.2f} down to £{per_ep_B:,.2f}). "
-        f"This is driven by a {discount_B*100:.0f}% structural volume discount and longer timeline amortization."
-    )
-else:
-    st.warning("No significant scale efficiencies detected between these configurations. Review timeline durations or episode thresholds.")
-
-# Comparison Table Data
+# Summary table setup
 summary_data = {
     "Metric": ["Episode Count", "Duration (Months)", "Total Budget", "Cost Per Episode", "Volume Discount Applied"],
     "Scenario A (Baseline)": [scenA_episodes, scenA_months, f"£{cost_A:,.2f}", f"£{per_ep_A:,.2f}", f"{discount_A*100:.0f}%"],
     "Scenario B (Speculative)": [scenB_episodes, scenB_months, f"£{cost_B:,.2f}", f"£{per_ep_B:,.2f}", f"{discount_B*100:.0f}%"]
 }
-st.table(pd.DataFrame(summary_data))
+df_summary = pd.DataFrame(summary_data)
+st.table(df_summary)
+
+# -----------------------------------------------------------------------------
+# NEW EXCEL EXPORT ENGINE
+# -----------------------------------------------------------------------------
+st.markdown("---")
+st.subheader("📥 Export Configuration")
+
+def to_excel(df_sum, df_staff_a, df_staff_b):
+    output = BytesIO()
+    # Using openpyxl (standard Excel engine)
+    with pd.ExcelWriter(output, engine='openpyxl') as writer:
+        df_sum.to_excel(writer, sheet_name='Executive Summary', index=False)
+        df_staff_a.to_excel(writer, sheet_name='Scenario A Staffing', index=False)
+        df_staff_b.to_excel(writer, sheet_name='Scenario B Staffing', index=False)
+    processed_data = output.getvalue()
+    return processed_data
+
+excel_data = to_excel(df_summary, final_df_A, final_df_B)
+
+st.download_button(
+    label="🟢 Download Multi-Tab Excel Report",
+    data=excel_data,
+    file_name="moonbug_speculative_budget_report.xlsx",
+    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+)
